@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert } from "react-native";
 import { useNavigation } from "@react-navigation/native";
-import { collection, getDocs, onSnapshot, orderBy, query, where } from "firebase/firestore";
+import { collection, doc, getDocs, onSnapshot, orderBy, query, where, writeBatch } from "firebase/firestore";
 import { firestore } from "@/configs/firebase";
 import { useAuth } from "@/domains/auth/contexts/AuthContext";
 import { SidebarKey } from "../../../shared/hooks/useSidebar";
@@ -11,10 +12,15 @@ import {
   InventoryStatus,
   ViewMode,
 } from "../types";
-import {
-  INITIAL_ARTISTS,
-  INITIAL_FOLDERS,
-} from "../mockData";
+import { deleteArtwork } from "@/domains/artwork/services/artworkService";
+
+const LISTING_STATUS: Record<InventoryStatus, string> = {
+  Available: "for_sale",
+  "On Hold": "inquire",
+  Sold: "sold",
+};
+
+const BATCH_LIMIT = 500;
 
 export function useInventoryList() {
   const navigation = useNavigation<any>();
@@ -25,8 +31,7 @@ export function useInventoryList() {
   
   // Data State
   const [artworks, setArtworks] = useState<Artwork[]>([]);
-  const [artists] = useState<Artist[]>(INITIAL_ARTISTS);
-  const [folders, setFolders] = useState<Folder[]>(INITIAL_FOLDERS);
+  const [newFolders, setNewFolders] = useState<Folder[]>([]);
   const [loading, setLoading] = useState(true);
   
   // UI State
@@ -147,6 +152,36 @@ export function useInventoryList() {
     }
   };
 
+  // Folders live on the artworks; a new one is saved once an artwork moves into it.
+  const folders = useMemo<Folder[]>(() => {
+    const saved = [...new Set(artworks.map((item) => item.folder))];
+    return [
+      ...saved.map((name) => ({
+        id: name,
+        name,
+        count: artworks.filter((item) => item.folder === name).length,
+        tone: "#F8FAFC",
+      })),
+      ...newFolders.filter((folder) => !saved.includes(folder.name)),
+    ];
+  }, [artworks, newFolders]);
+
+  const artists = useMemo<Artist[]>(
+    () =>
+      [...new Set(artworks.map((item) => item.artist))].map((name) => {
+        const works = artworks.filter((item) => item.artist === name);
+        return {
+          id: name,
+          name,
+          origin: "",
+          artworks: works.length,
+          represented: true,
+          avatar: works[0].thumbnail,
+        };
+      }),
+    [artworks]
+  );
+
   const selectedCount = selectedIds.length;
   const hasSelection = selectedCount > 0;
 
@@ -196,43 +231,59 @@ export function useInventoryList() {
 
   const clearSelection = () => setSelectedIds([]);
 
-  const bulkUpdateStatus = (status: InventoryStatus) => {
-    // TODO: Implement Firestore update for bulk status
-    setArtworks((prev) =>
-      prev.map((item) =>
-        selectedIds.includes(item.id) ? { ...item, status } : item
-      )
-    );
-    setFlashMessage(`Updated ${selectedCount} item(s) to ${status}`);
-    clearSelection();
+  // The Firestore listener refreshes the list after each write.
+  const updateArtworks = async (
+    ids: string[],
+    patch: Record<string, unknown>,
+    successMessage: string
+  ) => {
+    try {
+      for (let i = 0; i < ids.length; i += BATCH_LIMIT) {
+        const batch = writeBatch(firestore);
+        ids
+          .slice(i, i + BATCH_LIMIT)
+          .forEach((id) => batch.update(doc(firestore, "artworks", id), patch));
+        await batch.commit();
+      }
+      setFlashMessage(successMessage);
+      clearSelection();
+    } catch (error) {
+      console.error("Error updating artworks:", error);
+      Alert.alert("Update failed", "Artworks in an auction cannot change status.");
+    }
   };
 
-  const bulkMoveToFolder = (folder: string) => {
-    // TODO: Implement Firestore update for bulk folder
-    setArtworks((prev) =>
-      prev.map((item) =>
-        selectedIds.includes(item.id) ? { ...item, folder } : item
-      )
+  const bulkUpdateStatus = (status: InventoryStatus) =>
+    updateArtworks(
+      selectedIds,
+      { status: LISTING_STATUS[status], isActive: status !== "Sold" },
+      `Updated ${selectedCount} item(s) to ${status}`
     );
-    setFlashMessage(`Moved ${selectedCount} item(s) to ${folder}`);
+
+  const bulkMoveToFolder = (folder: string) =>
+    updateArtworks(selectedIds, { folder }, `Moved ${selectedCount} item(s) to ${folder}`);
+
+  const moveSingleToFolder = (id: string, folder: string) =>
+    updateArtworks([id], { folder }, `Moved to ${folder}`);
+
+  const removeSelected = async () => {
+    if (!currentUser) return;
+    const results = await Promise.allSettled(
+      selectedIds.map((id) => deleteArtwork(id, currentUser.uid))
+    );
+    const failed = results.filter((result) => result.status === "rejected").length;
+    setFlashMessage(`Removed ${results.length - failed} item(s)`);
     clearSelection();
+    if (failed) {
+      Alert.alert("Some items were not removed", "Artworks in an auction cannot be deleted.");
+    }
   };
 
-  const moveSingleToFolder = (id: string, folder: string) => {
-    ensureFolderExists(folder);
-    // TODO: Implement Firestore update
-    setArtworks((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, folder } : item))
-    );
-    setFlashMessage(`Moved to ${folder}`);
-  };
-
-  const bulkRemove = () => {
-    // TODO: Implement Firestore delete
-    setArtworks((prev) => prev.filter((item) => !selectedIds.includes(item.id)));
-    setFlashMessage(`Removed ${selectedCount} item(s)`);
-    clearSelection();
-  };
+  const bulkRemove = () =>
+    Alert.alert(`Delete ${selectedCount} artwork(s)?`, "This cannot be undone.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => void removeSelected() },
+    ]);
 
   // --- Folder Management ---
   const handleConfirmCreateFolder = () => {
@@ -249,31 +300,12 @@ export function useInventoryList() {
       tone,
     };
     
-    setFolders((prev) => [...prev, newFolder]);
+    setNewFolders((prev) => [...prev, newFolder]);
     setFlashMessage(`Created "${name}"`);
     setActiveFolder(name);
     setNewFolderName("");
     setCreatingFolder(false);
     return name;
-  };
-
-  const ensureFolderExists = (folderName: string) => {
-    setFolders((prev) => {
-      const exists = prev.some((f) => f.name === folderName);
-      if (exists) return prev;
-      const suffix = nextFolderIndex.current++;
-      const tone = "#F8FAFC";
-      return [
-        ...prev,
-        { id: `fd-${Date.now()}-${suffix}`, name: folderName, count: 0, tone },
-      ];
-    });
-  };
-
-  const addArtwork = (newArtwork: Artwork) => {
-    // This is now mainly handled by real-time listener, 
-    // but can keep for optimistic UI if needed (though tricky with ID).
-    // For now, let the listener handle it.
   };
 
   const getFolderCount = (folderName: string) =>
@@ -312,7 +344,6 @@ export function useInventoryList() {
     moveSingleToFolder,
     bulkRemove,
     openDetail,
-    addArtwork,
     setFlashMessage,
 
     // Folder Picker

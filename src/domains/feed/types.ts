@@ -57,8 +57,6 @@ export type FeedComment = {
 export type FeedQuote = {
   id?: string;
   authorId?: string;
-  id?: string;
-  authorId?: string;
   authorName: string;
   handle: string;
   avatar?: string;

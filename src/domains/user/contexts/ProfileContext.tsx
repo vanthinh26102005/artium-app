@@ -17,6 +17,7 @@ import { isLocalUri, uploadIfLocal } from "@/shared/services/uploadService";
 import { EDIT_PROFILE_DEFAULTS } from "../constants/editProfile";
 import { PROFILE_ACCENT } from "../constants/profile";
 import { profileMockData } from "../mockData";
+import { getPrivateContact, savePrivateContact } from "../services/privateContactService";
 import { EditProfileFormValues, ProfileViewModel, FollowUser } from "../types";
 import { fetchMoodboards } from "@/domains/artwork/services/moodboardService";
 import { useFeedContext } from "@/domains/feed/contexts/FeedContext";
@@ -111,7 +112,7 @@ const buildHandle = (
     return `@${username}`;
   }
 
-  return email || displayName;
+  return displayName || email.split("@")[0];
 };
 
 const buildProfileFromUserDoc = (
@@ -256,11 +257,12 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
       await upsertUserProfile(currentUser);
 
       const userRef = doc(firestore, "users", currentUser.uid);
-      const [userSnap, moodboards] = await Promise.all([
+      const [userSnap, contact, moodboards] = await Promise.all([
         getDoc(userRef),
+        getPrivateContact(currentUser.uid).catch(() => ({})),
         fetchMoodboards(currentUser.uid).catch(() => []),
       ]);
-      const data = (userSnap.data() ?? {}) as UserDoc;
+      const data = { ...userSnap.data(), ...contact } as UserDoc;
 
       const nextProfile = buildProfileFromUserDoc(
         data,
@@ -384,8 +386,6 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           username,
           firstName,
           lastName,
-          phoneNumber: values.phoneNumber?.trim() ?? "",
-          address: values.address?.trim() ?? "",
           countryCode: values.countryCode,
           updatedAt: serverTimestamp(),
         };
@@ -399,6 +399,10 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         }
 
         await setDoc(userRef, payload, { merge: true });
+        await savePrivateContact(currentUser.uid, {
+          phoneNumber: values.phoneNumber?.trim() ?? "",
+          address: values.address?.trim() ?? "",
+        });
 
         const authUser = auth.currentUser;
         const authUpdates: { displayName?: string | null; photoURL?: string | null } = {};

@@ -61,16 +61,16 @@ export function AddressSheet({ sheetRef, initialAddress, title, onSave }: Props)
   );
   const initialFormRef = useRef<AddressForm>(initialAddress);
 
-  const firstNameRef = useRef<TextInput | undefined>(undefined);
-  const lastNameRef = useRef<TextInput | undefined>(undefined);
-  const emailRef = useRef<TextInput | undefined>(undefined);
-  const countryRef = useRef<TextInput | undefined>(undefined);
-  const postalRef = useRef<TextInput | undefined>(undefined);
-  const address1Ref = useRef<TextInput | undefined>(undefined);
-  const address2Ref = useRef<TextInput | undefined>(undefined);
-  const stateRef = useRef<TextInput | undefined>(undefined);
-  const cityRef = useRef<TextInput | undefined>(undefined);
-  const phoneRef = useRef<TextInput | undefined>(undefined);
+  const firstNameRef = useRef<TextInput>(null);
+  const lastNameRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInput>(null);
+  const countryRef = useRef<TextInput>(null);
+  const postalRef = useRef<TextInput>(null);
+  const address1Ref = useRef<TextInput>(null);
+  const address2Ref = useRef<TextInput>(null);
+  const stateRef = useRef<TextInput>(null);
+  const cityRef = useRef<TextInput>(null);
+  const phoneRef = useRef<TextInput>(null);
 
   const snapPoints = useMemo(() => ["90%"], []);
 

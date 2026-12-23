@@ -58,8 +58,7 @@
         {
           "iosUrlScheme": "com.googleusercontent.apps.300008030002-39obokvd8jlv0k7pklb39h9vum8outmu"
         }
-      ],
-      "expo-mail-composer"
+      ]
     ],
     "extra": {
       "eas": {

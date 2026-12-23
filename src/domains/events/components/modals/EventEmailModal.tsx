@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -11,7 +11,6 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as MailComposer from "expo-mail-composer";
 import {
   collection,
   doc,
@@ -37,7 +36,6 @@ type Props = {
   visible: boolean;
   onClose: () => void;
   event: EventItem;
-  organizerName?: string;
   onInviteSent?: (eventId: string, invitedCount: number) => void;
 };
 
@@ -48,12 +46,11 @@ type UserOption = {
   id: string;
   uid: string;
   label: string;
-  email: string;
 };
 
 const USERS_PAGE_SIZE = 10;
 
-export default function EventEmailModal({ visible, onClose, event, organizerName, onInviteSent }: Props) {
+export default function EventEmailModal({ visible, onClose, event, onInviteSent }: Props) {
   const [recipients, setRecipients] = useState<UserOption[]>([]);
   const [userOptions, setUserOptions] = useState<UserOption[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
@@ -66,18 +63,6 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fetchIdRef = useRef(0);
   const lastUserDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
-
-  const dateLabel = useMemo(() => {
-    const date = new Date(event.datetime ?? event.startDate ?? 0);
-    return date.toLocaleString("vi-VN", {
-      weekday: "short",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }, [event.datetime, event.startDate]);
 
   const canSend = recipients.length > 0 && !isSending;
 
@@ -103,6 +88,7 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
             {
               eventId: event.id,
               status: "invited",
+              inviteNote: note.trim(),
               updatedAt: serverTimestamp(),
             },
             { merge: true }
@@ -111,7 +97,7 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
         await batch.commit();
       }
     },
-    [event.id]
+    [event.id, note]
   );
 
   const fetchUsers = useCallback(
@@ -145,14 +131,11 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
         const nextOptions = snapshot.docs
           .map((doc) => {
             const data = doc.data();
-            const email = String(data.email || "").trim();
-            if (!email) return null;
             const name = String(data.displayName || "").trim();
             return {
               id: doc.id,
               uid: doc.id,
-              label: name || email,
-              email,
+              label: name || data.username || "User",
             } as UserOption;
           })
           .filter(Boolean) as UserOption[];
@@ -220,47 +203,13 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
     };
   }, [visible, searchQuery, fetchUsers]);
 
-  const buildBody = () => {
-    return [
-      "Xin chào,",
-      "",
-      `Bạn được mời tham dự sự kiện "${event.title}".`,
-      `Thời gian: ${dateLabel}`,
-      event.location ? `Địa điểm: ${event.location}` : null,
-      event.eventType ? `Loại sự kiện: ${event.eventType}` : null,
-      organizerName ? `Người tổ chức: ${organizerName}` : null,
-      event.attendees ? `Số người đã đăng ký/quan tâm: ${event.attendees}` : null,
-      "",
-      note || "Rất mong bạn tham gia!",
-      "",
-      "Gửi từ Artium.",
-    ]
-      .filter(Boolean)
-      .join("\n");
-  };
-
   const handleSend = async () => {
     if (!canSend) return;
     setIsSending(true);
     try {
-      const available = await MailComposer.isAvailableAsync();
-      if (!available) {
-        Alert.alert("Không thể mở ứng dụng Mail", "Vui lòng kiểm tra cài đặt Mail trên thiết bị.");
-        setIsSending(false);
-        return;
-      }
-      const result = await MailComposer.composeAsync({
-        recipients: recipients.map((recipient) => recipient.email),
-        subject: `[Artium] ${event.title}`,
-        body: buildBody(),
-        isHtml: false,
-      });
-      if (result.status !== MailComposer.MailComposerStatus.CANCELLED) {
-        await markInvitedRecipients(recipients);
-        // Gọi callback để thông báo đã mời thành công và đợi nó hoàn thành
-        if (onInviteSent) {
-          await onInviteSent(event.id, recipients.length);
-        }
+      await markInvitedRecipients(recipients);
+      if (onInviteSent) {
+        await onInviteSent(event.id, recipients.length);
       }
 
       // Đóng modal sau khi tất cả callbacks hoàn thành
@@ -269,8 +218,8 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
       // Chỉ reset state sau khi đóng modal
       setIsSending(false);
     } catch (error) {
-      console.error("Send mail failed", error);
-      Alert.alert("Không thể mở Mail", "Vui lòng thử lại hoặc kiểm tra cài đặt ứng dụng Mail.");
+      console.error("Send invites failed", error);
+      Alert.alert("Không gửi được lời mời", "Vui lòng thử lại.");
       setIsSending(false);
     }
   };
@@ -310,7 +259,7 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
             >
               <Ionicons name="close" size={20} color="#0F172A" />
             </Pressable>
-            <Text className="text-[16px] font-semibold text-slate-900">Gửi mail mời</Text>
+            <Text className="text-[16px] font-semibold text-slate-900">Gửi lời mời</Text>
             <View className="h-10 w-10" />
           </View>
 
@@ -383,15 +332,6 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
                 />
               </View>
             </View>
-
-            <View className="gap-2">
-              <Text className="text-[12px] font-semibold text-slate-600">Xem trước nội dung</Text>
-              <View className="rounded-2xl border border-slate-200 bg-white px-3 py-3">
-                <Text className="text-[13px] text-slate-800">
-                  {buildBody()}
-                </Text>
-              </View>
-            </View>
           </KeyboardAwareScrollView>
 
           <View className="px-4 pb-4">
@@ -406,7 +346,7 @@ export default function EventEmailModal({ visible, onClose, event, organizerName
                 className="text-[14px] font-semibold"
                 style={{ color: canSend ? "#FFFFFF" : "#94A3B8" }}
               >
-                {isSending ? "Đang chuẩn bị..." : "Mở mail để gửi"}
+                {isSending ? "Đang gửi..." : "Gửi lời mời"}
               </Text>
             </Pressable>
           </View>

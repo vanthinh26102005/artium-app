@@ -28,6 +28,7 @@ type NotificationItem = {
   postId?: string;
   auctionId?: string;
   artworkId?: string;
+  eventId?: string;
 };
 
 const formatTime = (ts: number) => {
@@ -48,6 +49,7 @@ const typeIcon: Record<string, keyof typeof Ionicons.glyphMap> = {
   auction_outbid: "pricetag-outline",
   auction_ended: "trophy-outline",
   auction_won: "receipt-outline",
+  event_invite: "calendar-outline",
 };
 
 export default function NotificationsScreen() {
@@ -109,6 +111,7 @@ export default function NotificationsScreen() {
             postId: data.postId,
             auctionId: data.auctionId,
             artworkId: data.artworkId,
+            eventId: data.eventId,
           };
         });
         setItems(list);
@@ -138,6 +141,14 @@ export default function NotificationsScreen() {
       }
       if (item.type === "auction_won" && item.artworkId) {
         rootNavigate("ArtworkDetail", { id: item.artworkId });
+        return;
+      }
+
+      if (item.type === "event_invite" && item.eventId) {
+        rootNavigate("Tabs", {
+          screen: "Home",
+          params: { screen: "EventDetail", params: { id: item.eventId } },
+        });
         return;
       }
 

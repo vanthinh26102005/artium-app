@@ -156,16 +156,13 @@ export default function UserProfileScreen() {
   };
 
   const handlePressMoodboard = (moodboard: ProfileMoodboard) => {
-    navigation.navigate(
-      "MoodboardDetail" as never,
-      {
-        id: moodboard.id,
-        ownerId: userId,
-        title: moodboard.title,
-        cover: moodboard.coverImage ?? undefined,
-        ownerName: moodboard.ownerName,
-      } as never
-    );
+    (navigation as any).navigate("MoodboardDetail", {
+      id: moodboard.id,
+      ownerId: userId,
+      title: moodboard.title,
+      cover: moodboard.coverImage ?? undefined,
+      ownerName: moodboard.ownerName,
+    });
   };
 
   if (error) {

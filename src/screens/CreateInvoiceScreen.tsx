@@ -17,6 +17,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { navigate } from "../app/navigation/navigationRef";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -521,7 +522,7 @@ export default function CreateInvoiceScreen() {
                   <Pressable
                     onPress={() => {
                       setShowArtworkModal(false);
-                      navigation.navigate("Upload");
+                      navigate("Upload");
                     }}
                     className="mt-3"
                   >

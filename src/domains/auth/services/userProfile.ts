@@ -1,6 +1,7 @@
 import { User } from "firebase/auth";
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 
+import { movePrivateFields, savePrivateContact } from "@/domains/user/services/privateContactService";
 import { firestore } from "@/configs/firebase";
 
 type ProfileExtras = {
@@ -21,54 +22,32 @@ export async function upsertUserProfile(
   const userRef = doc(firestore, "users", user.uid);
   const userSnap = await getDoc(userRef);
 
-  const userData = {
-    uid: user.uid,
-    email: user.email ?? extras.email ?? "",
-    displayName:
-      extras.displayName ??
-      user.displayName ??
-      user.email ??
-      extras.email ??
-      "",
-    photoURL: extras.photoURL ?? user.photoURL ?? null,
-    lastLoginAt: serverTimestamp(),
-  };
+  const email = user.email ?? extras.email ?? "";
+  const defaultName = email.split("@")[0] || "User";
 
   if (userSnap.exists()) {
     const existing = userSnap.data() ?? {};
+    await movePrivateFields(user.uid, existing);
+
     const updates: Record<string, any> = {
       lastLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     };
+    const displayName =
+      extras.displayName ?? (existing.displayName ? undefined : user.displayName ?? defaultName);
+    const photoURL = extras.photoURL ?? (existing.photoURL ? undefined : user.photoURL);
+    if (displayName) updates.displayName = displayName;
+    if (photoURL) updates.photoURL = photoURL;
 
-    if (extras.email) {
-      updates.email = extras.email;
-    } else if (!existing.email && userData.email) {
-      updates.email = userData.email;
-    }
-
-    if (extras.displayName) {
-      updates.displayName = extras.displayName;
-    } else if (!existing.displayName && userData.displayName) {
-      updates.displayName = userData.displayName;
-    }
-
-    if (extras.photoURL) {
-      updates.photoURL = extras.photoURL;
-    } else if (!existing.photoURL && userData.photoURL) {
-      updates.photoURL = userData.photoURL;
-    }
-
-    if (Object.keys(updates).length > 0) {
-      await updateDoc(userRef, {
-        ...updates,
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await updateDoc(userRef, updates);
   } else {
     // Create new user with new Schema
     await setDoc(userRef, {
-      ...userData,
-      username: (userData.email || userData.uid).split("@")[0], // Simple default username
+      uid: user.uid,
+      displayName: extras.displayName ?? user.displayName ?? defaultName,
+      photoURL: extras.photoURL ?? user.photoURL ?? null,
+      lastLoginAt: serverTimestamp(),
+      username: email.split("@")[0] || user.uid, // Simple default username
       roles: {
         isArtist: false,
         isAdmin: false,
@@ -84,4 +63,6 @@ export async function upsertUserProfile(
       updatedAt: serverTimestamp(),
     });
   }
+
+  if (email) await savePrivateContact(user.uid, { email });
 }

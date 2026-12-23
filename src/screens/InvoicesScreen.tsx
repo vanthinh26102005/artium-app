@@ -14,6 +14,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { HomeStackParamList } from "../app/navigation/Stack/HomeStack";
+import { deleteInvoice } from "../domains/invoices/services/invoiceService";
 import { useInvoices } from "../domains/invoices/hooks/useInvoices";
 import type { Invoice } from "../domains/invoices/types";
 import { useTabBarVisibility } from "../app/navigation/TabBarVisibilityContext";
@@ -84,6 +85,25 @@ export default function InvoicesScreen() {
     },
     [refresh, sendInvoice]
   );
+
+  const handleDelete = (invoiceId: string) => {
+    Alert.alert("Delete invoice?", "This cannot be undone.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await deleteInvoice(invoiceId);
+            await refresh();
+          } catch (err) {
+            console.error("Failed to delete invoice:", err);
+            Alert.alert("Delete failed", "Only unpaid invoices can be deleted.");
+          }
+        },
+      },
+    ]);
+  };
 
   const renderItem = ({ item }: { item: Invoice }) => {
     const total = item.totals?.total ?? 0;
@@ -211,7 +231,7 @@ export default function InvoicesScreen() {
               destructive
               onPress={() => {
                 setActiveMenuId(null);
-                Alert.alert("Coming soon", "Delete is not available yet.");
+                handleDelete(item.id);
               }}
             />
           </View>

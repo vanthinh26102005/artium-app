@@ -4,7 +4,7 @@ import { View, Text, Pressable } from "react-native";
 type Action = {
   label: string;
   onPress?: () => void;
-  tone?: "primary" | "muted";
+  tone?: "primary" | "secondary";
 };
 
 type Props = {
