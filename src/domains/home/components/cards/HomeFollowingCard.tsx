@@ -16,7 +16,7 @@ const cardShadow = {
 const cardContentStyle = {
   flex: 1,
   width: "100%",
-};
+} as const;
 
 const nameTextStyle = {
   lineHeight: 20,
@@ -35,17 +35,16 @@ function HomeFollowingCard({
   isFollowing = false,
   onToggleFollow,
 }: Props) {
-  const Container = onPress ? Pressable : View;
-
   // Null safety check
   if (!item?.avatar || !item?.name) {
     return null;
   }
 
   return (
-    <Container
+    <Pressable
       className="flex-1 rounded-3xl bg-white border border-slate-100 px-3 pt-5 pb-6 items-center"
       style={cardShadow}
+      disabled={!onPress}
       onPress={() => onPress?.(item)}
     >
       <View style={cardContentStyle} className="items-center">
@@ -123,7 +122,7 @@ function HomeFollowingCard({
           </Pressable>
         </View>
       </View>
-    </Container>
+    </Pressable>
   );
 }
 

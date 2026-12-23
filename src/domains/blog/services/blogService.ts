@@ -34,7 +34,7 @@ export const formatPublishedDate = (iso: string) =>
   });
 
 const mapDocToBlog = (docSnap: DocumentSnapshot<DocumentData>): BlogArticleWithMeta => {
-  const data = docSnap.data();
+  const data = docSnap.data() ?? {};
   const published = data.publishedAt?.toDate ? data.publishedAt.toDate() : new Date(data.publishedAt ?? Date.now());
   const authorName = data.authorName ?? "Unknown";
 

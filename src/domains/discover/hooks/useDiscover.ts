@@ -11,7 +11,7 @@ import {
 } from "../types";
 import type { MomentCardItem } from "../../user/components/profile/MomentCard";
 import type { FeedPost, FeedMedia, FeedMetrics, FeedAuthor } from "../../feed/types";
-import { defaultDiscoverTab, discoverMockData } from "../mockData";
+import { defaultDiscoverTab } from "../mockData";
 
 import { getEvents, fetchUserRsvps } from "../services/eventService";
 import { useAuth } from "@/domains/auth/contexts/AuthContext";

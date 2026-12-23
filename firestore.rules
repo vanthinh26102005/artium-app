@@ -1,224 +1,319 @@
-  rules_version = '2';
-  service cloud.firestore {
-    match /databases/{database}/documents {
-      function isSignedIn() {
-        return request.auth != null;
-      }
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
 
-      function isOwner(userId) {
-        return isSignedIn() && request.auth.uid == userId;
-      }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
 
-      function isEventOrganizer(eventId) {
-        return (
-          isSignedIn() &&
-          get(/databases/$(database)/documents/events/$(eventId)).data.organizerId == request.auth.uid
-        );
-      }
+    function isAdmin() {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true;
+    }
 
-      function isInvitedRsvp(eventId) {
-        return request.resource.data.eventId == eventId
-          && request.resource.data.status == "invited";
-      }
+    // affectedKeys() also covers added and removed keys; changedKeys() does not.
+    function affected() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
 
-      // Chỉ cho phép update các field liên quan follow counters
-      function onlyFollowCountersChanged() {
-        // changedKeys on nested maps returns top-level keys only (e.g., "stats"),
-        // so we allow stats as a whole plus the top-level counters.
-        let diffKeys = request.resource.data.diff(resource.data).changedKeys();
-        return diffKeys.hasOnly([
-          "followerCount",
-          "followingCount",
-          "stats",
-        ]);
-      }
+    function isEventOrganizer(eventId) {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/events/$(eventId)).data.organizerId == request.auth.uid;
+    }
 
-      function onlyArtworkMetricsChanged() {
-        let diffKeys = request.resource.data.diff(resource.data).changedKeys();
-        return diffKeys.hasOnly(["metrics"]);
-      }
+    function isInvitedRsvp(eventId) {
+      return request.resource.data.eventId == eventId
+        && request.resource.data.status == "invited";
+    }
 
-      function invoicePaymentUnchanged() {
-        let diffKeys = request.resource.data.diff(resource.data).changedKeys();
-        return !diffKeys.hasAny(["payment"]);
-      }
+    // --- Counters kept on posts and artworks ---
 
-      function invoiceServerFieldsUnchanged() {
-        let diffKeys = request.resource.data.diff(resource.data).changedKeys();
-        return !diffKeys.hasAny(["isActive", "paidAt"]);
-      }
+    function oldMetrics() {
+      return resource.data.get('metrics', {});
+    }
 
-      function invoiceStatusClientAllowed() {
-        return request.resource.data.status in ["draft", "sent"];
-      }
+    function newMetrics() {
+      return request.resource.data.get('metrics', {});
+    }
 
-      // Allow public read on artworks, artists, events, and posts
-      match /artworks/{artworkId} {
+    function metricDelta(name) {
+      return newMetrics().get(name, 0) - oldMetrics().get(name, 0);
+    }
+
+    function changesBy(name, low, high) {
+      return metricDelta(name) >= low && metricDelta(name) <= high;
+    }
+
+    // The likes counter only moves together with the caller's own like document.
+    function likesMatch(likePath) {
+      return metricDelta('likes') == 0
+        || (metricDelta('likes') == 1 && !exists(likePath) && existsAfter(likePath))
+        || (metricDelta('likes') == -1 && exists(likePath) && !existsAfter(likePath));
+    }
+
+    // --- Artworks ---
+
+    function artworkServerFields() {
+      return ['auctionId', 'saleMode', 'soldAt', 'soldByInvoiceId'];
+    }
+
+    function onAuction() {
+      return resource.data.get('saleMode', 'fixed') == 'auction';
+    }
+
+    match /artworks/{artworkId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.artistId == request.auth.uid
+        && request.resource.data.get('authorId', request.auth.uid) == request.auth.uid
+        && !request.resource.data.keys().hasAny(artworkServerFields());
+      allow update: if isSignedIn() && (
+        (
+          resource.data.artistId == request.auth.uid
+          && !affected().hasAny(['artistId', 'authorId', 'metrics', 'popularityScore'])
+          && !affected().hasAny(artworkServerFields())
+          && (!onAuction() || !affected().hasAny(['status', 'isActive', 'price']))
+        ) || (
+          affected().hasOnly(['metrics'])
+          && newMetrics().diff(oldMetrics()).affectedKeys().hasOnly(['views', 'likes'])
+          && changesBy('views', 0, 1)
+          && likesMatch(/databases/$(database)/documents/artworks/$(artworkId)/likes/$(request.auth.uid))
+        )
+      );
+      allow delete: if isOwner(resource.data.artistId) && !onAuction();
+
+      match /likes/{userId} {
         allow read: if true;
-        allow create: if isSignedIn() && request.resource.data.artistId == request.auth.uid;
-        allow update: if isSignedIn() && (resource.data.artistId == request.auth.uid || onlyArtworkMetricsChanged());
-        allow delete: if isSignedIn() && resource.data.artistId == request.auth.uid;
-
-        match /likes/{userId} {
-          allow read: if true;
-          allow create: if isSignedIn() && request.auth.uid == userId;
-          allow delete: if isSignedIn() && (
-            request.auth.uid == userId ||
-            get(/databases/$(database)/documents/artworks/$(artworkId)).data.artistId == request.auth.uid
-          );
-        }
-      }
-      match /artists/{artistId} {
-        allow read: if true;
-        allow create, update: if isOwner(artistId);
-        allow delete: if false;
-      }
-
-      match /auctions/{auctionId} {
-        allow read: if true;
-        // Giá đấu và người thắng phải do Cloud Functions/Admin SDK ghi
-        // để client không tự sửa currentBid/topBidderId/endsAt.
-        allow create, update, delete: if false;
-
-        match /bids/{bidId} {
-          allow read: if true;
-          allow create, update, delete: if false;
-        }
-      }
-
-      match /editorials/{editorialId} {
-        allow read: if true;
-        allow write: if false; // No client-side writes allowed
-      }
-      match /events/{eventId} {
-        allow read: if true;
-        allow create: if isSignedIn() && request.resource.data.organizerId == request.auth.uid;
-        allow update: if isSignedIn()
-          && resource.data.organizerId == request.auth.uid
-          && request.resource.data.organizerId == resource.data.organizerId;
-        allow delete: if isSignedIn() && resource.data.organizerId == request.auth.uid;
-      }
-      match /posts/{postId} {
-        allow read: if true;
-        allow create: if isSignedIn();
-        allow update: if isSignedIn();
-        allow delete: if isSignedIn() && (
-          resource.data.authorId == request.auth.uid ||
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true
-        );
-
-        // Allow any authenticated user to like/unlike
-        // Also allow post author or admin to delete any like when deleting post
-        match /likes/{userId} {
-          allow read: if true;
-          allow create: if request.auth != null && request.auth.uid == userId;
-          allow delete: if request.auth != null && (
-            request.auth.uid == userId ||
-            get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true
-          );
-        }
-
-        // Allow any authenticated user to comment
-        // Also allow post author or admin to delete any comment when deleting post
-        match /comments/{commentId} {
-          allow read: if true;
-          allow create: if request.auth != null;
-          allow delete: if request.auth != null && (
-            resource.data.author.id == request.auth.uid ||
-            get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true
-          );
-        }
-      }
-
-      match /invoices/{invoiceId} {
-        // Seller can read/delete their own invoices
-        // Buyer can read invoices they created (where buyer.email matches)
-        allow read: if isSignedIn() && (
-          resource.data.sellerId == request.auth.uid ||
-          resource.data.buyerId == request.auth.uid
-        );
-        allow delete: if isOwner(resource.data.sellerId);
-
-        // Seller can create invoice (Quick Sell flow)
-        // Any authenticated user can create invoice for a seller (Checkout flow)
-        allow create: if isSignedIn()
-          && request.resource.data.status in ["draft", "sent"]
-          && request.resource.data.isActive == true
-          && !request.resource.data.keys().hasAny(["payment"]);
-
-        // Seller can update their invoices
-        // Buyer can update invoices they created
-        allow update: if isSignedIn()
-          && (resource.data.sellerId == request.auth.uid || resource.data.buyerId == request.auth.uid)
-          && request.resource.data.sellerId == resource.data.sellerId
-          && invoicePaymentUnchanged()
-          && invoiceServerFieldsUnchanged()
-          && invoiceStatusClientAllowed();
-      }
-
-      // Chat Rules
-      match /chats/{chatId} {
-        // Cho phép đọc nếu document tồn tại và user là thành viên, 
-        // HOẶC nếu user đang kiểm tra một chat ID có chứa UID của họ (để tạo mới)
-        allow read: if isSignedIn() && (
-          (resource != null && request.auth.uid in resource.data.participants) ||
-          chatId.matches(".*" + request.auth.uid + ".*")
-        );
-        
-        allow create: if isSignedIn() && request.auth.uid in request.resource.data.participants;
-        allow update: if isSignedIn() && request.auth.uid in resource.data.participants;
-        
-        match /messages/{messageId} {
-          allow read: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
-          allow create: if isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
-        }
-      }
-
-      // Users can read their own data, and public profiles can be read by anyone
-      match /users/{userId} {
-        allow read: if true;
-        allow create, delete: if isOwner(userId);
-        allow update: if isOwner(userId) || (isSignedIn() && onlyFollowCountersChanged());
-
-        // Explicitly allow access to event_rsvps subcollection
-        match /event_rsvps/{rsvpId} {
-          allow read: if true;
-          allow create, update: if isOwner(userId) || (isEventOrganizer(rsvpId) && isInvitedRsvp(rsvpId));
-          allow delete: if isOwner(userId);
-        }
-
-        // Allow users to follow each other
-        match /followers/{followerId} {
-          allow read: if true;
-          allow write: if request.auth.uid == followerId;
-        }
-
-        match /following/{followingId} {
-          allow read: if true;
-          allow write: if request.auth.uid == userId;
-        }
-
-        // Moodboards
-        match /moodboards/{boardId} {
-          allow read, create, update, delete: if isOwner(userId);
-
-          match /items/{itemId} {
-            allow read, create, update, delete: if isOwner(userId);
-          }
-        }
-
-        // Notifications - allow users to read/manage their own notifications
-        match /notifications/{notificationId} {
-          allow read: if isSignedIn() && request.auth.uid == userId;
-          allow create, update, delete: if isSignedIn() && request.auth.uid == userId;
-        }
-      }
-
-      // Allow collection group query for event_rsvps
-      match /{path=**}/event_rsvps/{rsvpId} {
-        allow read: if true;
+        allow create: if isOwner(userId);
+        allow delete: if isOwner(userId)
+          || isOwner(get(/databases/$(database)/documents/artworks/$(artworkId)).data.artistId);
       }
     }
+
+    match /artists/{artistId} {
+      allow read: if true;
+      allow create, update: if isOwner(artistId);
+      allow delete: if false;
+    }
+
+    // Bids and winners are written by Cloud Functions only.
+    match /auctions/{auctionId} {
+      allow read: if true;
+      allow write: if false;
+
+      match /bids/{bidId} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
+    match /editorials/{editorialId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /events/{eventId} {
+      allow read: if true;
+      allow create: if isSignedIn() && request.resource.data.organizerId == request.auth.uid;
+      allow update: if isOwner(resource.data.organizerId)
+        && request.resource.data.organizerId == resource.data.organizerId;
+      allow delete: if isOwner(resource.data.organizerId);
+    }
+
+    // --- Posts ---
+
+    match /posts/{postId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.authorSnapshot.id == request.auth.uid
+        && newMetrics().get('likes', 0) == 0
+        && newMetrics().get('comments', 0) == 0
+        && newMetrics().get('shares', 0) == 0;
+      allow update: if isSignedIn() && (
+        (
+          resource.data.authorId == request.auth.uid
+          && affected().hasOnly(['authorSnapshot', 'content', 'media', 'updatedAt'])
+          && request.resource.data.authorSnapshot.id == request.auth.uid
+        ) || (
+          affected().hasOnly(['metrics'])
+          && newMetrics().diff(oldMetrics()).affectedKeys().hasOnly(['likes', 'comments', 'shares'])
+          && changesBy('comments', -1, 1)
+          && changesBy('shares', 0, 1)
+          && likesMatch(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
+        )
+      );
+      allow delete: if isOwner(resource.data.authorId) || isAdmin();
+
+      function isPostAuthor() {
+        return isOwner(get(/databases/$(database)/documents/posts/$(postId)).data.authorId);
+      }
+
+      match /likes/{userId} {
+        allow read: if true;
+        allow create: if isOwner(userId);
+        allow delete: if isOwner(userId) || isPostAuthor() || isAdmin();
+      }
+
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if isSignedIn() && request.resource.data.author.id == request.auth.uid;
+        allow delete: if isOwner(resource.data.author.id) || isPostAuthor() || isAdmin();
+      }
+    }
+
+    // --- Invoices. Cloud Functions own the payment fields and check the amount. ---
+
+    function invoiceServerFields() {
+      return ['payment', 'isActive', 'paidAt', 'source', 'type', 'auctionId'];
+    }
+
+    function invoiceOpen(data) {
+      return data.status in ['draft', 'sent'];
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isSignedIn() && (
+        resource.data.sellerId == request.auth.uid ||
+        resource.data.get('buyerId', null) == request.auth.uid
+      );
+      // Either the seller bills a buyer, or a buyer checks out for themselves.
+      allow create: if isSignedIn()
+        && invoiceOpen(request.resource.data)
+        && request.resource.data.isActive == true
+        && !request.resource.data.keys().hasAny(['payment', 'paidAt', 'source', 'type', 'auctionId'])
+        && (
+          (request.resource.data.sellerId == request.auth.uid && !('buyerId' in request.resource.data))
+          || (request.resource.data.get('buyerId', null) == request.auth.uid
+              && request.resource.data.sellerId != request.auth.uid)
+        );
+      allow update: if isSignedIn()
+        && invoiceOpen(resource.data)
+        && invoiceOpen(request.resource.data)
+        && (
+          (
+            resource.data.sellerId == request.auth.uid
+            && !affected().hasAny(['sellerId', 'buyerId'])
+            && !affected().hasAny(invoiceServerFields())
+            && (resource.data.get('source', '') != 'auction'
+                || !affected().hasAny(['items', 'totals', 'currency', 'artworkId']))
+          ) || (
+            resource.data.get('buyerId', null) == request.auth.uid
+            && affected().hasOnly(['status', 'deliveryMethod', 'shippingAddress', 'updatedAt'])
+          )
+        );
+      allow delete: if isOwner(resource.data.sellerId)
+        && invoiceOpen(resource.data)
+        && resource.data.get('source', '') != 'auction';
+    }
+
+    // --- Chats ---
+
+    match /chats/{chatId} {
+      function isParticipant() {
+        return isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+      }
+
+      // resource is null while the app checks whether a chat exists yet.
+      allow read: if isSignedIn()
+        && (resource == null || request.auth.uid in resource.data.participants);
+      allow create: if isSignedIn()
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.participants.size() == 2;
+      allow update: if isSignedIn()
+        && request.auth.uid in resource.data.participants
+        && request.resource.data.participants == resource.data.participants;
+
+      match /messages/{messageId} {
+        allow read: if isParticipant();
+        allow create: if isParticipant() && request.resource.data.user._id == request.auth.uid;
+      }
+    }
+
+    // --- Users ---
+
+    // Never stored on the public profile: contact details live in users/{uid}/private/contact,
+    // and admins are only appointed from the Firebase console.
+    function privateUserFields() {
+      return ['email', 'phoneNumber', 'address', 'expoPushToken', 'isAdmin'];
+    }
+
+    function followersOf(data) {
+      return data.get('stats', {}).get('followers', 0);
+    }
+
+    match /users/{userId} {
+      function followPath() {
+        return /databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid);
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId)
+        && !request.resource.data.keys().hasAny(privateUserFields())
+        && request.resource.data.get('roles', {}).get('isAdmin', false) == false
+        && followersOf(request.resource.data) == 0;
+      // Owners may still remove private fields left over from older versions.
+      allow update: if (
+        isOwner(userId)
+        && !request.resource.data.diff(resource.data).addedKeys().hasAny(privateUserFields())
+        && !request.resource.data.diff(resource.data).changedKeys().hasAny(privateUserFields())
+        && !affected().hasAny(['roles'])
+        && request.resource.data.get('stats', {}).diff(resource.data.get('stats', {}))
+          .affectedKeys().hasOnly(['following'])
+      ) || (
+        isSignedIn()
+        && affected().hasOnly(['stats'])
+        && request.resource.data.stats.diff(resource.data.get('stats', {}))
+          .affectedKeys().hasOnly(['followers'])
+        && (
+          (!exists(followPath()) && existsAfter(followPath())
+            && followersOf(request.resource.data) == followersOf(resource.data) + 1)
+          || (exists(followPath()) && !existsAfter(followPath())
+            && followersOf(request.resource.data) in [followersOf(resource.data) - 1, 0])
+        )
+      );
+      allow delete: if isOwner(userId);
+
+      match /private/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      match /event_rsvps/{rsvpId} {
+        allow read: if isSignedIn();
+        allow create, update: if isOwner(userId)
+          || (isEventOrganizer(rsvpId) && isInvitedRsvp(rsvpId));
+        allow delete: if isOwner(userId);
+      }
+
+      match /followers/{followerId} {
+        allow read: if true;
+        allow write: if isOwner(followerId);
+      }
+
+      match /following/{followingId} {
+        allow read: if true;
+        allow write: if isOwner(userId);
+      }
+
+      match /moodboards/{boardId} {
+        allow read, write: if isOwner(userId);
+
+        match /items/{itemId} {
+          allow read, write: if isOwner(userId);
+        }
+      }
+
+      match /notifications/{notificationId} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    match /{path=**}/event_rsvps/{rsvpId} {
+      allow read: if isSignedIn();
+    }
   }
+}

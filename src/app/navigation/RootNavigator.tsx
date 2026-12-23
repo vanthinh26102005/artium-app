@@ -12,7 +12,7 @@ import TabNavigator from "./TabNavigator";
 import { TabParamList } from "./tabTypes";
 import AuthStack from "./AuthStack";
 import { AuthStatus } from "../../domains/auth/types";
-import { navigationRef } from "./navigationRef";
+import { navigationRef, navigate } from "./navigationRef";
 import type { ArtworkDetail } from "../../domains/artwork/types";
 import { getInvoiceIdByOrderCode } from "../../domains/invoices/services/invoicePaymentService";
 import { functions } from "../../configs/firebase";
@@ -146,7 +146,7 @@ export default function RootNavigator({ authStatus }: RootNavigatorProps) {
         }
       }
 
-      navigationRef.navigate("Tabs", {
+      navigate("Tabs", {
         screen: "Home",
         params: {
           screen: "InvoiceDetail",

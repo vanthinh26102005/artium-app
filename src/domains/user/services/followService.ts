@@ -120,8 +120,8 @@ const fetchUserDocsByIds = async (ids: string[]): Promise<FollowUser[]> => {
         const data = snap.data();
         users.push({
           id: uid,
-          name: data.displayName || data.name || data.email || "User",
-          handle: data.username || data.email || uid,
+          name: data.displayName || data.name || "User",
+          handle: data.username || uid,
           avatar: data.avatarUri || data.photoURL || null,
           verified: data.roles?.isArtist ?? false,
         });

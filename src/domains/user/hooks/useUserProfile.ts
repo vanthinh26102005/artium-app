@@ -40,7 +40,7 @@ const buildDisplayName = (data: UserDoc): string => {
   const firstName = data.firstName?.trim() ?? "";
   const lastName = data.lastName?.trim() ?? "";
   const composed = [firstName, lastName].filter(Boolean).join(" ").trim();
-  return composed || data.displayName || data.email || "User";
+  return composed || data.displayName || "User";
 };
 
 const buildHandle = (data: UserDoc, email: string, displayName: string): string => {
@@ -61,7 +61,7 @@ const buildHandle = (data: UserDoc, email: string, displayName: string): string 
     return `@${username}`;
   }
 
-  return email || displayName;
+  return displayName;
 };
 
 const buildUserProfile = (data: UserDoc, userId: string): ProfileViewModel => {

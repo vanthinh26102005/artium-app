@@ -1,27 +1,6 @@
-import { doc, setDoc, getDoc, serverTimestamp, collection, query, where, getDocs, limit } from "firebase/firestore";
-import { User } from "firebase/auth";
+import { doc, getDoc, collection, query, where, getDocs, limit } from "firebase/firestore";
 import { firestore } from "@/configs/firebase";
-
-export const syncUserToFirestore = async (
-  user: User,
-  additionalData?: { [key: string]: any }
-) => {
-  const userRef = doc(firestore, "users", user.uid);
-  
-  await setDoc(
-    userRef,
-    {
-      uid: user.uid,
-      email: user.email,
-      displayName: user.displayName,
-      photoURL: user.photoURL,
-      lastLoginAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      ...additionalData,
-    },
-    { merge: true }
-  );
-};
+import { savePrivateContact } from "./privateContactService";
 
 export const getUserProfile = async (uid: string) => {
   try {
@@ -39,15 +18,7 @@ export const getUserProfile = async (uid: string) => {
 
 export const updateUserPushToken = async (uid: string, token: string) => {
   try {
-    const userRef = doc(firestore, "users", uid);
-    await setDoc(
-      userRef,
-      {
-        expoPushToken: token,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    await savePrivateContact(uid, { expoPushToken: token });
   } catch (error) {
     console.error("Error updating push token:", error);
   }

@@ -1,9 +1,18 @@
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
+import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {onCall, onRequest, HttpsError} from "firebase-functions/v2/https";
 import {defineSecret} from "firebase-functions/params";
 import {createHmac} from "crypto";
 import {Expo, ExpoPushMessage} from "expo-server-sdk";
+import {
+  applyPromo,
+  DEFAULT_USD_TO_VND_RATE,
+  isValidWebhook,
+  Money,
+  parseArtworkPrice,
+  toVnd,
+} from "./payments";
 
 const expo = new Expo();
 const PAYOS_CLIENT_ID = defineSecret("PAYOS_CLIENT_ID");
@@ -12,7 +21,6 @@ const PAYOS_CHECKSUM_KEY = defineSecret("PAYOS_CHECKSUM_KEY");
 
 admin.initializeApp();
 const db = admin.firestore();
-const FieldValue = admin.firestore.FieldValue;
 
 type NotificationPayload = {
   type:
@@ -21,12 +29,14 @@ type NotificationPayload = {
     | "reshare"
     | "auction_outbid"
     | "auction_ended"
-    | "auction_won";
+    | "auction_won"
+    | "event_invite";
   actorId: string;
   actorName: string;
   postId?: string;
   auctionId?: string;
   artworkId?: string;
+  eventId?: string;
   message: string;
 };
 
@@ -39,7 +49,6 @@ const getUserName = async (uid: string): Promise<string> => {
         data.displayName ||
         data.name ||
         data.username ||
-        data.email ||
         "Someone"
       );
     }
@@ -64,9 +73,9 @@ const createNotification = async (
 
   // Logic gửi Push Notification
   try {
-    const userSnap = await userRef.get();
-    const userData = userSnap.data();
-    const pushToken = userData?.expoPushToken;
+    const contactSnap =
+      await userRef.collection("private").doc("contact").get();
+    const pushToken = contactSnap.data()?.expoPushToken;
 
     if (pushToken && Expo.isExpoPushToken(pushToken)) {
       const messages: ExpoPushMessage[] = [
@@ -94,7 +103,7 @@ const createNotification = async (
 };
 
 const PAYOS_ENDPOINT = "https://api-merchant.payos.vn/v2/payment-requests";
-const PAYOS_LINK_VERSION = 2;
+const PAYOS_LINK_VERSION = 3;
 
 const resolveProjectId = (): string | null => {
   if (process.env.GCLOUD_PROJECT) return process.env.GCLOUD_PROJECT;
@@ -138,18 +147,6 @@ const buildPayosSignature = (payload: {
   return createHmac("sha256", PAYOS_CHECKSUM_KEY.value())
     .update(raw)
     .digest("hex");
-};
-
-type SignatureRequest = {
-  get: (name: string) => string | undefined;
-};
-
-const getSignatureHeader = (req: SignatureRequest) => {
-  return (
-    req.get("x-payos-signature") ||
-    req.get("x-signature") ||
-    req.get("x-payOS-signature")
-  );
 };
 
 const mapPayosStatus = (status?: string | number) => {
@@ -282,7 +279,7 @@ const getRecordNumber = (
 const readAuctionDate = (value: unknown, fieldName: string) => {
   let date: Date | null = null;
 
-  if (value instanceof admin.firestore.Timestamp) {
+  if (value instanceof Timestamp) {
     date = value.toDate();
   } else if (value instanceof Date) {
     date = value;
@@ -324,7 +321,7 @@ const getUserSnapshot = async (uid: string): Promise<UserSnapshot> => {
         readOptionalString(data.name) ||
         readOptionalString(data.username) ||
         readOptionalString(authUser.displayName),
-      email: readOptionalString(data.email) || authUser.email || undefined,
+      email: authUser.email || undefined,
       photoURL:
         readOptionalString(data.photoURL) ||
         readOptionalString(data.avatar) ||
@@ -339,7 +336,6 @@ const getUserSnapshot = async (uid: string): Promise<UserSnapshot> => {
         readOptionalString(data.displayName) ||
         readOptionalString(data.name) ||
         readOptionalString(data.username),
-      email: readOptionalString(data.email),
       photoURL:
         readOptionalString(data.photoURL) ||
         readOptionalString(data.avatar) ||
@@ -403,18 +399,18 @@ const addPaidInvoiceSettlement = (
   batch.update(invoiceRef, {
     ...invoiceUpdate,
     "payment.status": "paid",
-    "payment.paidAt": admin.firestore.FieldValue.serverTimestamp(),
+    "payment.paidAt": FieldValue.serverTimestamp(),
     "status": "paid",
     "isActive": false,
-    "paidAt": admin.firestore.FieldValue.serverTimestamp(),
+    "paidAt": FieldValue.serverTimestamp(),
   });
 
   const auctionId = getInvoiceAuctionId(invoiceData);
   if (auctionId) {
     batch.update(db.collection("auctions").doc(auctionId), {
       status: "settled",
-      settledAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      settledAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
   }
 
@@ -422,9 +418,9 @@ const addPaidInvoiceSettlement = (
     batch.update(db.collection("artworks").doc(artworkId), {
       status: "sold",
       isActive: false,
-      soldAt: admin.firestore.FieldValue.serverTimestamp(),
+      soldAt: FieldValue.serverTimestamp(),
       soldByInvoiceId: invoiceRef.id,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     });
   });
 };
@@ -772,8 +768,8 @@ export const createAuction = onCall(async (request) => {
       artistId: uid,
       status,
       stage,
-      startsAt: admin.firestore.Timestamp.fromDate(startsAt),
-      endsAt: admin.firestore.Timestamp.fromDate(endsAt),
+      startsAt: Timestamp.fromDate(startsAt),
+      endsAt: Timestamp.fromDate(endsAt),
       startingPrice,
       currentBid: startingPrice,
       minIncrement,
@@ -1039,7 +1035,7 @@ export const advanceAuctionStage = onCall(async (request) => {
 export const closeExpiredAuctions = functions.pubsub
   .schedule("every 5 minutes")
   .onRun(async () => {
-    const now = admin.firestore.Timestamp.now();
+    const now = Timestamp.now();
     const snapshot = await db.collection("auctions")
       .where("status", "in", ["scheduled", "live"])
       .where("endsAt", "<=", now)
@@ -1339,6 +1335,99 @@ export const onPostReshare = functions.firestore
     return null;
   });
 
+const assertInvoiceParty = (
+  uid: string | undefined,
+  invoice: admin.firestore.DocumentData
+) => {
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Please sign in first.");
+  }
+  if (invoice.sellerId !== uid && invoice.buyerId !== uid) {
+    throw new HttpsError(
+      "permission-denied",
+      "Only the invoice buyer or seller can pay this invoice."
+    );
+  }
+};
+
+// Works out what to charge from server-side data. Invoice totals are written
+// by the app, so they are only trusted when the seller set them.
+const resolvePayableVnd = async (
+  invoice: admin.firestore.DocumentData
+): Promise<number> => {
+  const usdRate =
+    Number(process.env.USD_TO_VND_RATE) || DEFAULT_USD_TO_VND_RATE;
+  const auctionId = getInvoiceAuctionId(invoice);
+  if (auctionId) {
+    const auction =
+      (await db.collection("auctions").doc(auctionId).get()).data();
+    if (!auction || auction.topBidderId !== invoice.buyerId) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This invoice does not match the auction result."
+      );
+    }
+    const bid = parseArtworkPrice({
+      amount: auction.currentBid,
+      currency: auction.currency,
+    });
+    if (!bid) {
+      throw new HttpsError("failed-precondition", "Invalid winning bid.");
+    }
+    return toVnd(bid, usdRate);
+  }
+
+  const items: Array<{artworkId?: unknown; quantity?: unknown}> =
+    Array.isArray(invoice.items) ? invoice.items : [];
+  const prices = new Map<string, Money | null>();
+  for (const artworkId of collectInvoiceArtworkIds(invoice)) {
+    const artwork =
+      (await db.collection("artworks").doc(artworkId).get()).data();
+    if (!artwork || artwork.artistId !== invoice.sellerId) {
+      throw new HttpsError(
+        "failed-precondition",
+        "The seller does not own an artwork on this invoice."
+      );
+    }
+    if (artwork.status === "sold" || artwork.saleMode === "auction") {
+      throw new HttpsError(
+        "failed-precondition",
+        "An artwork on this invoice is no longer for sale."
+      );
+    }
+    prices.set(artworkId, parseArtworkPrice(artwork.price));
+  }
+
+  // Sellers never set buyerId, so these totals are the seller's own price.
+  if (!invoice.buyerId) {
+    const total = parseArtworkPrice({
+      amount: invoice.totals?.total,
+      currency: invoice.currency,
+    });
+    if (!total) {
+      throw new HttpsError("invalid-argument", "Invalid invoice total.");
+    }
+    return toVnd(total, usdRate);
+  }
+
+  let sum = 0;
+  for (const item of items) {
+    const price = prices.get(String(item.artworkId ?? ""));
+    const quantity = Number(item.quantity ?? 1);
+    if (!price || !Number.isInteger(quantity) || quantity < 1) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This invoice has an item without a fixed price."
+      );
+    }
+    sum += toVnd(price, usdRate) * quantity;
+  }
+  if (sum <= 0) {
+    throw new HttpsError("invalid-argument", "Invalid invoice total.");
+  }
+  return Math.round(applyPromo(sum, invoice.promoCode));
+};
+
 export const createPayosPaymentLink = onCall(
   {
     secrets: [PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY],
@@ -1356,21 +1445,13 @@ export const createPayosPaymentLink = onCall(
     }
 
     const invoice = invoiceSnap.data() as admin.firestore.DocumentData;
-    console.log("=== Payment Permission Check (relaxed) ===", {
-      requestUid: request.auth?.uid ?? "anonymous",
-      sellerId: invoice.sellerId,
-      buyerId: invoice.buyerId,
-      invoiceId,
-    });
+    assertInvoiceParty(request.auth?.uid, invoice);
 
     if (invoice.payment?.status === "paid") {
       throw new HttpsError("failed-precondition", "Invoice already paid.");
     }
 
-    const total = Number(invoice?.totals?.total ?? 0);
-    if (!total || Number.isNaN(total) || total <= 0) {
-      throw new HttpsError("invalid-argument", "Invalid invoice total.");
-    }
+    const amount = await resolvePayableVnd(invoice);
 
     const description = `Invoice ${invoice.invoiceNumber || invoiceId}`;
     const projectId = resolveProjectId();
@@ -1398,6 +1479,7 @@ export const createPayosPaymentLink = onCall(
         invoice.payment.status !== "paid" &&
         invoice.payment.returnUrl === existingReturnUrl &&
         invoice.payment.cancelUrl === existingCancelUrl &&
+        invoice.payment.amount === amount &&
         invoice.payment.version === PAYOS_LINK_VERSION;
 
       if (canReuse) {
@@ -1423,12 +1505,12 @@ export const createPayosPaymentLink = onCall(
 
     const payload = {
       orderCode,
-      amount: Math.round(total),
+      amount,
       description,
       returnUrl,
       cancelUrl,
       signature: buildPayosSignature({
-        amount: Math.round(total),
+        amount,
         cancelUrl,
         description,
         orderCode,
@@ -1465,12 +1547,14 @@ export const createPayosPaymentLink = onCall(
         provider: "payos",
         status: "pending",
         orderCode: paymentData.orderCode ?? orderCode,
+        amount,
+        currency: "VND",
         paymentLinkId: paymentData.paymentLinkId,
         checkoutUrl: paymentData.checkoutUrl,
         returnUrl,
         cancelUrl,
         version: PAYOS_LINK_VERSION,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
       },
     });
 
@@ -1501,6 +1585,7 @@ export const finalizePayosPayment = onCall(
     }
 
     const invoiceData = invoiceSnap.data() as admin.firestore.DocumentData;
+    assertInvoiceParty(request.auth?.uid, invoiceData);
     const isAlreadyPaid =
       invoiceData?.payment?.status === "paid" || invoiceData?.status === "paid";
     if (isAlreadyPaid) {
@@ -1587,99 +1672,74 @@ export const payosWebhook = onRequest(
       return;
     }
 
-    const signature = getSignatureHeader(req);
-    if (!signature) {
-      res.status(400).send("Missing signature");
-      return;
-    }
-
-    const rawBody = req.rawBody?.toString("utf8") ?? JSON.stringify(req.body);
-    const expected = createHmac("sha256", PAYOS_CHECKSUM_KEY.value())
-      .update(rawBody)
-      .digest("hex");
-
-    if (signature !== expected) {
+    if (!isValidWebhook(req.body, PAYOS_CHECKSUM_KEY.value())) {
       res.status(401).send("Invalid signature");
       return;
     }
 
-    const payload = req.body ?? {};
-    const data = payload?.data ?? payload;
-    const orderCode = data?.orderCode;
-    const paymentLinkId = data?.paymentLinkId;
-    const status = mapPayosStatus(data?.status ?? payload?.status);
-
-    if (!orderCode && !paymentLinkId) {
-      res.status(400).send("Missing orderCode");
+    const payload = req.body;
+    const data = payload.data;
+    if (data.code !== "00") {
+      res.status(200).send("ignored");
       return;
     }
 
-    const queryBase = db.collection("invoices");
-    let snapshot:
-      | FirebaseFirestore.QuerySnapshot<FirebaseFirestore.DocumentData>
-      | null = null;
-
-    const orderCodeCandidates: Array<string | number> = [];
-    if (orderCode !== undefined && orderCode !== null) {
-      if (typeof orderCode === "string") {
-        orderCodeCandidates.push(orderCode);
-        const parsed = Number(orderCode);
-        if (!Number.isNaN(parsed)) {
-          orderCodeCandidates.push(parsed);
-        }
-      } else {
-        orderCodeCandidates.push(orderCode);
-        orderCodeCandidates.push(String(orderCode));
-      }
-    }
-
-    for (const candidate of orderCodeCandidates) {
-      const candidateSnapshot = await queryBase
-        .where("payment.orderCode", "==", candidate)
-        .limit(1)
-        .get();
-      if (!candidateSnapshot.empty) {
-        snapshot = candidateSnapshot;
-        break;
-      }
-    }
-
-    if ((!snapshot || snapshot.empty) && paymentLinkId) {
-      snapshot = await queryBase
-        .where("payment.paymentLinkId", "==", paymentLinkId)
-        .limit(1)
-        .get();
-    }
-
-    if (!snapshot) {
-      res.status(400).send("Missing orderCode");
-      return;
-    }
+    const snapshot = await db.collection("invoices")
+      .where("payment.orderCode", "==", Number(data.orderCode))
+      .limit(1)
+      .get();
     if (snapshot.empty) {
-      res.status(404).send("Invoice not found");
+      // PayOS sends a sample order when the webhook URL is registered.
+      res.status(200).send("unknown order");
       return;
     }
 
     const invoiceDoc = snapshot.docs[0];
-    const invoiceData = invoiceDoc.data() as admin.firestore.DocumentData;
-    const update: Record<string, unknown> = {
-      "payment.status": status ?? "pending",
-      "payment.rawPayload": payload,
-    };
-    if (data?.paymentLinkId) {
-      update["payment.paymentLinkId"] = data.paymentLinkId;
+    const invoiceData = invoiceDoc.data();
+    if (invoiceData.payment?.status === "paid") {
+      res.status(200).send("ok");
+      return;
     }
-    if (data?.transactionId) {
-      update["payment.transactionId"] = data.transactionId;
-    }
-    const batch = db.batch();
-    if (status === "paid") {
-      addPaidInvoiceSettlement(batch, invoiceDoc.ref, invoiceData, update);
-    } else {
-      batch.update(invoiceDoc.ref, update);
+    if (Number(data.amount) < Number(invoiceData.payment?.amount)) {
+      console.warn("PayOS amount is lower than the invoice", invoiceDoc.id);
+      res.status(200).send("amount mismatch");
+      return;
     }
 
+    const update: Record<string, unknown> = {"payment.rawPayload": payload};
+    if (data.paymentLinkId) {
+      update["payment.paymentLinkId"] = data.paymentLinkId;
+    }
+    if (data.reference) {
+      update["payment.transactionId"] = data.reference;
+    }
+    const batch = db.batch();
+    addPaidInvoiceSettlement(batch, invoiceDoc.ref, invoiceData, update);
     await batch.commit();
     res.status(200).send("ok");
   }
 );
+
+export const onEventInvite = functions.firestore
+  .document("users/{userId}/event_rsvps/{eventId}")
+  .onWrite(async (change, context) => {
+    const {userId, eventId} = context.params;
+    const after = change.after.data();
+    if (after?.status !== "invited") return null;
+    if (change.before.data()?.status === "invited") return null;
+
+    const event = (await db.collection("events").doc(eventId).get()).data();
+    if (!event || event.organizerId === userId) return null;
+
+    const actorName = await getUserName(event.organizerId);
+    const note = readOptionalString(after.inviteNote);
+    await createNotification(userId, {
+      type: "event_invite",
+      actorId: event.organizerId,
+      actorName,
+      eventId,
+      message: `${actorName} invited you to ${event.title || "an event"}.` +
+        (note ? ` "${note.slice(0, 200)}"` : ""),
+    });
+    return null;
+  });

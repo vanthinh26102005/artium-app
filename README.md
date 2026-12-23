@@ -2,7 +2,7 @@
 
 **Artium** is a comprehensive mobile application designed for art enthusiasts, collectors, and artists. It bridges the gap between art discovery, community interaction, and seamless commerce.
 
-Built with **React Native (Expo)** and backed by **Firebase**, Artium offers a polished, native experience for iOS and Android.
+A team project built with **React Native (Expo)** and backed by **Firebase**, Artium offers a polished, native experience for iOS and Android.
 
 ## 🌟 Key Features
 
@@ -30,8 +30,8 @@ Built with **React Native (Expo)** and backed by **Firebase**, Artium offers a p
 *   **Language:** TypeScript
 *   **Styling:** [NativeWind v4](https://www.nativewind.dev/) (Tailwind CSS)
 *   **Navigation:** React Navigation (Stack & Bottom Tabs)
-*   **State Management:** [Jotai](https://jotai.org/) (Atomic state)
-*   **Realtime Chat:** `react-native-gifted-chat` + Firestore
+*   **State Management:** React Context and hooks
+*   **Realtime Chat:** Firestore listeners
 *   **Notifications:** Expo Notifications
 
 ### Backend & Cloud
@@ -48,14 +48,14 @@ Built with **React Native (Expo)** and backed by **Firebase**, Artium offers a p
 *   Node.js (v18+)
 *   npm or yarn
 *   iOS Simulator (Mac) or Android Emulator
-*   Expo Go app (for physical device testing)
+*   A development build for physical devices (Google Sign-In does not run in Expo Go)
 
 ### Installation
 
 1.  **Clone the repository:**
     ```bash
-    git clone https://github.com/your-username/artium.git
-    cd artium
+    git clone https://github.com/vanthinh26102005/artium-app.git
+    cd artium-app
     ```
 
 2.  **Install dependencies:**
@@ -66,7 +66,7 @@ Built with **React Native (Expo)** and backed by **Firebase**, Artium offers a p
     ```
 
 3.  **Environment Setup:**
-    Create a `.env` file in the root directory (refer to `.env.example` if available) or ensure `src/configs/firebase.ts` is configured with your Firebase credentials.
+    Copy `.env.example` to `.env` and fill in the web app config from the Firebase console.
 
 4.  **Run the App:**
     ```bash
@@ -85,8 +85,8 @@ To deploy backend logic (Notifications, Payment triggers):
 ```bash
 cd functions
 npm install
-npm run build
-firebase deploy --only functions
+npm test
+firebase deploy --only functions,firestore:rules
 ```
 
 ## 📂 Project Structure
@@ -111,7 +111,9 @@ src/
 
 ## 🔐 Security & Permissions
 
-*   **Firestore Rules:** Strictly configured to ensure users can only modify their own data.
+*   **Firestore Rules:** Users can only change their own data, and counters move only with a real like or follow. Covered by `npm run test:rules` (needs Java and the Firebase CLI).
+*   **Contact details:** E-mail, phone, address and push token live in `users/{uid}/private/contact`, readable only by the owner.
+*   **Payments:** Cloud Functions work out the amount from the artwork price or winning bid and charge VND. USD prices use `USD_TO_VND_RATE` in `functions/.env` (default 26000).
 *   **Chat Privacy:** Messages are secured so only participants can read/write.
 *   **Payment Security:** Server-side signature verification for PayOS webhooks.
 

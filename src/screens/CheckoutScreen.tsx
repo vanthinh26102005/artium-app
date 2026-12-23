@@ -241,6 +241,7 @@ export default function CheckoutScreen() {
         sellerSnapshot,
         buyer,
         buyerId: currentUser.uid,
+        promoCode: isPromoValid ? promoCode.toUpperCase().trim() : undefined,
         items,
         currency: "USD",
         totals,

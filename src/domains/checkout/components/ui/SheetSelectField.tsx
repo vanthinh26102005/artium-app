@@ -1,11 +1,9 @@
 import React from "react";
-import { View, Text, Pressable, ActivityIndicator } from "react-native";
+import { type TextInput, View, Text, Pressable, ActivityIndicator } from "react-native";
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import { Ionicons } from "@expo/vector-icons";
 
-type BottomSheetInputRef = React.ComponentPropsWithRef<
-  typeof BottomSheetTextInput
->["ref"];
+type BottomSheetInputRef = React.RefObject<TextInput | null>;
 
 type SheetSelectFieldProps = {
   label: string;
@@ -59,7 +57,7 @@ export function SheetSelectField({
       >
         <View pointerEvents="none" className="flex-1">
           <BottomSheetTextInput
-            ref={inputRef}
+            ref={inputRef as never}
             value={value}
             onChangeText={onChangeText}
             placeholder={placeholder}

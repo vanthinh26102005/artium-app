@@ -47,7 +47,6 @@ export const seedUsers = async (db: admin.firestore.Firestore, count: number = 1
       uid,
       username: faker.internet.username({ firstName, lastName }).toLowerCase(),
       displayName,
-      email,
       photoURL,
       bio: faker.person.bio(),
       roles: { isArtist: false, isAdmin: false }, // Default
@@ -56,10 +55,12 @@ export const seedUsers = async (db: admin.firestore.Firestore, count: number = 1
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
+    batch.set(userRef.collection("private").doc("contact"), { email });
+
     users.push({ uid, email, displayName, photoURL, isArtist: false });
 
     // Commit batch every 500 ops (Firestore limit)
-    if ((i + 1) % 400 === 0) {
+    if ((i + 1) % 200 === 0) {
       await batch.commit();
       console.log(`   Saved ${i + 1} users to Firestore...`);
     }

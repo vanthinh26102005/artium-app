@@ -84,7 +84,6 @@ export default function InventoryScreen() {
     bulkMoveToFolder,
     bulkRemove,
     openDetail,
-    addArtwork,
     moveSingleToFolder,
     setFlashMessage,
 
@@ -117,14 +116,6 @@ export default function InventoryScreen() {
       setActiveKey("inventory");
     }, [setActiveKey])
   );
-
-  useEffect(() => {
-    const incoming: Artwork | undefined = route.params?.newArtwork;
-    if (incoming) {
-      addArtwork(incoming);
-      navigation.setParams?.({ newArtwork: undefined });
-    }
-  }, [route.params?.newArtwork, addArtwork, navigation]);
 
   useEffect(() => {
     if (tab !== "artworks" || loading) {

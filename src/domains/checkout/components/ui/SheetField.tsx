@@ -1,10 +1,8 @@
 import React from "react";
-import { View, Text } from "react-native";
+import { type TextInput, View, Text } from "react-native";
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 
-type BottomSheetInputRef = React.ComponentPropsWithRef<
-  typeof BottomSheetTextInput
->["ref"];
+type BottomSheetInputRef = React.RefObject<TextInput | null>;
 
 type SheetFieldProps = {
   label: string;
@@ -47,7 +45,7 @@ export function SheetField({
       </View>
       <View className="rounded-2xl border border-slate-200 px-4 py-3 bg-white">
         <BottomSheetTextInput
-          ref={inputRef}
+          ref={inputRef as never}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}

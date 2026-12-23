@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -26,6 +27,7 @@ type CreateInvoiceDraftParams = {
   sellerId: string;
   sellerSnapshot: SellerSnapshot;
   buyer: InvoiceBuyer;
+  promoCode?: string;
   buyerId?: string; // Optional: set when buyer creates invoice (checkout flow)
   items: InvoiceItem[];
   currency: string;
@@ -81,7 +83,7 @@ const buildInvoiceNumber = (id: string) => {
 export const createInvoiceDraft = async (
   params: CreateInvoiceDraftParams
 ): Promise<{ invoiceId: string }> => {
-  const { sellerId, sellerSnapshot, buyer, buyerId, items, currency, totals } = params;
+  const { sellerId, sellerSnapshot, buyer, buyerId, promoCode, items, currency, totals } = params;
   const docRef = doc(collection(firestore, INVOICES_COLLECTION));
   const invoiceNumber = buildInvoiceNumber(docRef.id);
   const invoiceData: Record<string, any> = {
@@ -100,6 +102,9 @@ export const createInvoiceDraft = async (
   // Add buyerId if provided (checkout flow where buyer creates invoice)
   if (buyerId) {
     invoiceData.buyerId = buyerId;
+  }
+  if (promoCode) {
+    invoiceData.promoCode = promoCode;
   }
   await setDoc(docRef, invoiceData);
   return { invoiceId: docRef.id };
@@ -124,6 +129,9 @@ export const updateInvoice = async (
     updatedAt: serverTimestamp(),
   });
 };
+
+export const deleteInvoice = (invoiceId: string): Promise<void> =>
+  deleteDoc(doc(firestore, INVOICES_COLLECTION, invoiceId));
 
 export const markInvoiceSent = async (invoiceId: string): Promise<void> => {
   const invoiceRef = doc(firestore, INVOICES_COLLECTION, invoiceId);

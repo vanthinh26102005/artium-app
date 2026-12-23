@@ -23,7 +23,7 @@ export default function MoodboardDetailScreen() {
   const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
   const { currentUser } = useAuth();
-  const params = (route.params as RouteParams | undefined) ?? {};
+  const params = (route.params as Partial<RouteParams> | undefined) ?? {};
   const boardId = params.id;
   const ownerId = params.ownerId ?? currentUser?.uid ?? null;
   const boardTitle = params.title || "Moodboard";

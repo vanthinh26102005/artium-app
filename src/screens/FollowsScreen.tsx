@@ -184,7 +184,7 @@ function FollowSkeletonRow() {
 }
 
 function FollowRow({ user, currentUserId }: { user: FollowUser; currentUserId?: string | null }) {
-  const { isFollowing, toggleFollow } = useFollow(currentUserId, user.id);
+  const { isFollowing, toggleFollow } = useFollow(currentUserId ?? undefined, user.id);
   return (
     <View className="flex-row items-center">
       <View className="h-12 w-12 rounded-full overflow-hidden bg-slate-200 mr-3">
