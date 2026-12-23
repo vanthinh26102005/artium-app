@@ -4,6 +4,14 @@
 
 A team project built with **React Native (Expo)** and backed by **Firebase**, Artium offers a polished, native experience for iOS and Android.
 
+## 👥 Team
+
+| Member | Role | Main contributions |
+| --- | --- | --- |
+| **Ngô Văn Thịnh** ([vanthinh26102005](https://github.com/vanthinh26102005)) | **Project Manager, Team Lead**, Full-stack | Codebase and navigation setup; Discover, artwork detail and inventory; checkout, invoices and PayOS; 1-1 chat; RSVP; feed resharing; Firestore data and seed scripts |
+| Phan Hữu Trí ([HuxTris](https://github.com/HuxTris)) | Front-end | Home, events and blog screens; user profiles, avatars and moodboards; moment upload; sidebar and shared headers |
+| Hồ Vương Tường Vy ([vitaminvy](https://github.com/vitaminvy)) | Full-stack | Sign-up and Google login; real-time feed, likes and comments; notifications; followers screen; Cloud Functions; staged auctions |
+
 ## 🌟 Key Features
 
 ### 🎨 Discovery & Social
